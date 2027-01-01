@@ -37,8 +37,63 @@ def build_monitoring_features(
     return pd.DataFrame({
         "text_length": text.str.len().astype("float64"),
         "word_count": text.str.split().str.len().astype("float64"),
-        "queue": df[queue_column].astype(str)
+        "queue": df[queue_column].fillna("Unknown").astype(str)
     })
+
+
+def save_no_data_report(reference):
+    """Generate reports when no production tickets are available."""
+
+    os.makedirs(REPORT_DIR, exist_ok=True)
+
+    output = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "status": "NO DATA",
+        "message": (
+            "No production tickets are currently available. "
+            "Evidently drift analysis was skipped."
+        ),
+        "reference_records": len(reference),
+        "current_records": 0,
+        "total_columns": 0,
+        "drifted_columns": 0,
+        "drift_share": None,
+        "features": []
+    }
+
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+
+    json_path = f"{REPORT_DIR}/monitoring_status_{timestamp}.json"
+    html_path = f"{REPORT_DIR}/drift_report_{timestamp}.html"
+
+    with open(json_path, "w") as f:
+        json.dump(output, f, indent=2)
+
+    html_content = f"""
+    <html>
+    <head>
+        <title>TicketRouter Monitoring Report</title>
+    </head>
+    <body>
+        <h1>TicketRouter Monitoring Report</h1>
+        <h2>Status: NO DATA</h2>
+        <p>{output["message"]}</p>
+        <p>Reference records: {len(reference)}</p>
+        <p>Current production records: 0</p>
+        <p>Drift analysis was not performed.</p>
+        <p>Generated: {output["timestamp"]}</p>
+    </body>
+    </html>
+    """
+
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(html_content)
+
+    print(json.dumps(output, indent=2))
+    print(f"\nHTML report: {html_path}")
+    print(f"JSON report: {json_path}")
+
+    return output
 
 
 def fetch_production_tickets():
@@ -48,26 +103,29 @@ def fetch_production_tickets():
     tickets = response.json().get("tickets", [])
 
     if not tickets:
-        raise RuntimeError("No production tickets available.")
+        return pd.DataFrame(
+            columns=["subject", "description", "queue"]
+        )
 
     return pd.DataFrame([
         {
-            "subject": t.get("subject") or "",
-            "description": t.get("description") or "",
-            "queue": t.get("predicted_queue")
+            "subject": ticket.get("subject") or "",
+            "description": ticket.get("description") or "",
+            "queue": ticket.get("predicted_queue") or "Unknown"
         }
-        for t in tickets
+        for ticket in tickets
     ])
 
 
 def run_monitoring():
+
     os.makedirs(REPORT_DIR, exist_ok=True)
 
     # Load the privacy-safe baseline artifact.
-    # This file is committed to GitHub and requires no DVC access.
     reference = pd.read_csv(REFERENCE_PATH)
 
     required_columns = {"text_length", "word_count", "queue"}
+
     if not required_columns.issubset(reference.columns):
         raise ValueError(
             f"Reference dataset missing columns: "
@@ -78,10 +136,17 @@ def run_monitoring():
     reference["word_count"] = reference["word_count"].astype("float64")
     reference["queue"] = reference["queue"].astype(str)
 
+    # Fetch current production tickets.
     production_raw = fetch_production_tickets()
 
+    # Handle an empty production dataset safely.
+    if production_raw.empty:
+        return save_no_data_report(reference)
+
+    # Convert production tickets into monitoring features.
     current = build_monitoring_features(production_raw)
 
+    # Run Evidently data drift analysis.
     report = Report([DataDriftPreset()])
 
     snapshot = report.run(
