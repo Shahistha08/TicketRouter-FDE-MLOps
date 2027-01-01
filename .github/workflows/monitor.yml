@@ -1,3 +1,4 @@
+
 name: TicketRouter Evidently Monitoring
 
 on:
@@ -51,40 +52,53 @@ jobs:
               glob.glob("reports/monitoring_status_*.json")
           )
 
-          if not files:
-              print("No monitoring JSON report was generated.")
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-                  f.write("## TicketRouter Monitoring\n\n")
-                  f.write("Monitoring did not produce a JSON report.\n")
-              raise SystemExit(0)
-
-          with open(files[-1]) as f:
-              data = json.load(f)
-
-          lines = [
-              "# TicketRouter Evidently Monitoring",
-              "",
-              f"**Status:** {data['status']}",
-              "",
-              f"- Reference records: {data['reference_records']}",
-              f"- Current records: {data['current_records']}",
-              f"- Drifted columns: {data['drifted_columns']}/{data['total_columns']}",
-              f"- Drift share: {data['drift_share']:.2%}",
-              "",
-              "| Feature | Score | Threshold | Drift |",
-              "|---|---:|---:|---|",
-          ]
-
-          for feature in data["features"]:
-              lines.append(
-                  f"| {feature['feature']} | "
-                  f"{feature['drift_score']:.4f} | "
-                  f"{feature['threshold']:.2f} | "
-                  f"{'Yes' if feature['drift_detected'] else 'No'} |"
-              )
-
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write("\n".join(lines) + "\n")
+              f.write("# TicketRouter Evidently Monitoring\n\n")
+
+              if not files:
+                  f.write("No monitoring JSON report was generated.\n")
+              else:
+                  with open(files[-1]) as report_file:
+                      data = json.load(report_file)
+
+                  f.write(f"**Status:** {data['status']}\n\n")
+                  f.write(
+                      f"- Reference records: "
+                      f"{data['reference_records']}\n"
+                  )
+                  f.write(
+                      f"- Current records: "
+                      f"{data['current_records']}\n"
+                  )
+
+                  if data["status"] == "NO DATA":
+                      f.write(
+                          "\nNo production tickets available. "
+                          "Drift analysis was skipped.\n"
+                      )
+                  else:
+                      f.write(
+                          f"- Drifted columns: "
+                          f"{data['drifted_columns']}/"
+                          f"{data['total_columns']}\n"
+                      )
+                      f.write(
+                          f"- Drift share: "
+                          f"{data['drift_share']:.2%}\n\n"
+                      )
+
+                      f.write(
+                          "| Feature | Score | Threshold | Drift |\n"
+                      )
+                      f.write("|---|---:|---:|---|\n")
+
+                      for feature in data["features"]:
+                          f.write(
+                              f"| {feature['feature']} | "
+                              f"{feature['drift_score']:.4f} | "
+                              f"{feature['threshold']:.2f} | "
+                              f"{'Yes' if feature['drift_detected'] else 'No'} |\n"
+                          )
           PY
 
       - name: Upload Evidently reports
